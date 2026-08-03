@@ -1,10 +1,14 @@
-require('dotenv').config();
+const path = require('path');
+process.loadEnvFile(path.join(__dirname, '.env'));
+
 const express = require('express');
 const fs = require('fs');
-const path = require('path');
 
 const app = express();
-const PORT = 3001;
+const PORT = Number(process.env.PORT);
+if (!PORT) { console.error('PORT env var required'); process.exit(1); }
+
+const SERVER_STARTED_AT = Date.now();
 
 // --- Aircraft database ---
 const aircraftDb = new Map();
@@ -14,15 +18,15 @@ function loadAircraftDb() {
   try {
     const data = fs.readFileSync(csvPath, 'utf8');
     const lines = data.split('\n');
-    // Header: icao24, registration, manufacturericao, manufacturername, model, typecode, ...
+    // Trimmed header: icao24, registration, manufacturername, model, typecode
     for (let i = 1; i < lines.length; i++) {
       const cols = parseCSVLine(lines[i]);
-      if (cols.length >= 6 && cols[0]) {
+      if (cols.length >= 5 && cols[0]) {
         aircraftDb.set(cols[0].toLowerCase(), {
           registration: cols[1],
-          manufacturer: cols[3],
-          model: cols[4],
-          typecode: cols[5]
+          manufacturer: cols[2],
+          model: cols[3],
+          typecode: cols[4]
         });
       }
     }
@@ -401,6 +405,10 @@ app.get('/api/logo/:icao', async (req, res) => {
   }
 
   await ensureLogoDir();
+  // sexym0nk3y/airline-logos: ICAO-operator-keyed, covers all recurring Arvada
+  // operators incl. business jets (EJA/NetJets). Fetched once, cached to disk.
+  // (Jxck-S was evaluated per the primer but has no top-level logos/ folder — its
+  // path 404s for every code; sexym0nk3y has strictly better coverage here.)
   const logoUrl = `https://raw.githubusercontent.com/sexym0nk3y/airline-logos/main/logos/${icao}.png`;
   const fetchHeaders = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
@@ -550,6 +558,60 @@ app.get('/api/flights', (req, res) => {
   res.json(flightData);
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`FlightBoard running on http://0.0.0.0:${PORT}`);
+// Health/uptime endpoint (ASUS convention; used by deploy checks)
+app.get('/api/state', (req, res) => {
+  res.json({
+    server: { started_at: SERVER_STARTED_AT, uptime_ms: Date.now() - SERVER_STARTED_AT },
+    location: { lat: HOME_LAT, lon: HOME_LON, name: 'Arvada CO' },
+    trackedCount: flightData.states.length,
+    lastPoll: flightData.time || null,
+    aircraftDbSize: aircraftDb.size
+  });
 });
+
+// Debug: inject a synthetic notable aircraft so the ticker can be verified
+// without waiting for real notable traffic (see LESSONS_LEARNED). Survives until
+// the next poll (~30s) overwrites flightData.
+app.get('/api/debug/inject-notable', (req, res) => {
+  const jitter = (Math.random() - 0.5) * 0.02;
+  const synthetic = {
+    icao24: 'debug01',
+    callsign: 'EJA123',
+    icaoPrefix: 'EJA',
+    airlineIcao: 'EJA',
+    airlineIata: null,
+    airlineName: 'NetJets',
+    origin_country: 'United States',
+    longitude: HOME_LON + jitter,
+    latitude: HOME_LAT + jitter,
+    baroAltitude: 13000,
+    onGround: false,
+    velocity: 180,
+    heading: 270,
+    verticalRate: 0,
+    geoAltitude: 13000,
+    lastSeen: Math.floor(Date.now() / 1000),
+    registration: 'N123EJ',
+    manufacturer: 'Gulfstream',
+    model: 'G550',
+    typecode: 'GLF5'
+  };
+  notableSeen.delete('debug01');
+  flightData = { time: Math.floor(Date.now() / 1000), states: [synthetic, ...flightData.states].slice(0, MAX_FLIGHTS) };
+  res.json({ injected: true, note: 'synthetic notable private jet added for one poll cycle' });
+});
+
+const server = app.listen(PORT, '127.0.0.1', () => {
+  console.log(`FlightBoard listening on http://127.0.0.1:${PORT}`);
+});
+
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) { process.exit(1); return; }
+  shuttingDown = true;
+  console.log(`Shutting down (signal: ${signal})`);
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGINT',  () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

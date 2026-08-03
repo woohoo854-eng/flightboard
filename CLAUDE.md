@@ -1,104 +1,66 @@
 # FlightBoard
 
-Flight tracking wall display for Raspberry Pi 4.
+Live aircraft board for ~10 mi around Arvada, CO. ASUS kiosk screen (one of three: newsboard launcher, weatherboard, flightboard).
+
+## Hosting (ASUS-hosted; migrated from Lenovo/Pi 2026-08-03)
+
+- **Runs on the ASUS kiosk host** as a systemd **user** unit `flightboard.service`, port **3004**, bound **127.0.0.1**.
+- **Canonical source on Lenovo** at `C:\Users\tod\Homelab\projects\flightboard\`. **Deployed copy on ASUS** at `~/projects/flightboard/`.
+- **Edit → push → restart:** edit on Lenovo, `scp <file> tod@asus-tod.local:~/projects/flightboard/<path>` (fall back to current IPv4 if mDNS fails), then `systemctl --user restart flightboard.service`.
+- Historical: originally a Raspberry Pi 4 wall display, later a Lenovo dashboard-manager tile on port 3001. Both retired; 3001 is free.
 
 ## Stack
 
-- **Backend:** Node.js/Express on port 3001
-- **Frontend:** Single HTML/CSS/JS page, no framework, full screen
-- **Service:** systemd unit `flightboard.service`
-- **Platform:** Raspberry Pi OS Lite 64-bit, Node.js v20, npm 9
+- **Backend:** Node.js (v24) / Express 4 on port 3004. Env via `process.loadEnvFile()` (no dotenv).
+- **Frontend:** single HTML/CSS/JS page, no framework, `<base href="./">` + relative URLs.
+- **Process:** systemd user unit `flightboard.service` (`Restart=on-failure`).
+
+## Config (`.env`, on ASUS only; gitignored)
+
+```
+PORT=3004
+OPENSKY_CLIENT_ID=...
+OPENSKY_CLIENT_SECRET=...
+```
 
 ## OpenSky API
 
-- OAuth2 client credentials flow
-- Credentials in `.env` file (`CLIENT_ID`, `CLIENT_SECRET`)
-- Bounding box: lat 39.35–40.25, lon -105.55–-104.60 (50 nm around Arvada, CO)
-- Poll every 30 seconds
-- Endpoint: `/api/states/all` with `lamin`, `lamax`, `lomin`, `lomax` params
+- OAuth2 client-credentials; token cached with expiry.
+- Bounding box: 12 mi buffer around Arvada (HOME 39.8028, -105.0875); `/api/aircraft` further filters to <=10 mi.
+- Poll every 30 s. Budget: ~4000 credits/day; one 30 s poller = ~2880/day (fits). **Do not run a second poller** (e.g. a stray Lenovo copy) — two instances exhaust the daily budget.
 
-## Aircraft Database
+## Aircraft database
 
-- Source: OpenSky aircraft database CSV from opensky-network.org/datasets/metadata
-- Saved to `data/aircraftDatabase.csv`
-- Lookup aircraft type by ICAO24 hex address from state vector
+- `data/aircraftDatabase.csv` — OpenSky ICAO24 metadata, **trimmed** to the 5 columns the server uses: `icao24, registration, manufacturername, model, typecode` (~25 MB, ~517k rows). `data/` is gitignored and excluded from the tar push; ship it separately via `scp`.
+- Loaded into an in-memory Map at boot. `loadAircraftDb()` column indices match the trimmed layout (0–4).
 
-## Display Design
+## Airline logos
 
-### Layout
+- ICAO-operator-keyed. Frontend requests `api/logo/{airlineIcao}`; server fetches `raw.githubusercontent.com/sexym0nk3y/airline-logos/main/logos/{ICAO}.png` **once**, caches to `public/assets/logos/` (gitignored), and writes a zero-byte `{ICAO}.missing` sentinel on 404 to avoid repeat lookups.
+- sexym0nk3y covers all recurring Arvada operators incl. business jets (EJA/NetJets). Known gap: LXJ/Flexjet (404 → text badge). Jxck-S/airline-logos was evaluated but has **no top-level `logos/` folder** (its path 404s for every code) — do not switch to it without reworking the path. Parked upgrade: a curated offline logo pack + logostream SVGs for the long tail.
 
-Three-zone letterbox layout for wide thin screen (~2:1 aspect ratio). Background: `#080810`.
+## Endpoints
 
-### Left Zone — Airline ID
+- `/api/aircraft` — closest N aircraft within 10 mi (primary UI feed).
+- `/api/stats` — daily stats (in-memory; not persisted across restart — parked).
+- `/api/state` — health/uptime + tracked count + db size (deploy checks).
+- `/api/logo/:icao` — cached airline logo (see above).
+- `/api/debug/inject-notable` — injects a synthetic notable private jet for one poll cycle, to verify the ticker without waiting for real notable traffic.
+- `/api/flight`, `/api/flights` — legacy raw feed (deprecated).
 
-- Airline logo from `images.kiwi.com/airlines/64/XX.png` using IATA code
-- IATA code mapped from ICAO callsign prefix (first 3 letters)
-- Fallback: show ICAO prefix text if no logo
-- General aviation fallback: show "GA"
+## Display / UI
 
-### Center Zone — Flight Data
+The current UI is the redesign (topbar, featured-flight panel, radar canvas, compass + daily-stats panel, notable ticker). **`FLIGHTBOARD_REDESIGN_SPEC.md` is the design source of truth**; `LESSONS_LEARNED.md` records past time sinks. Kiosk is **1600x900** — use `vw`/`vh`, `overflow:hidden`; measure with `DISPLAY=:0 xrandr | head -5` before CSS changes.
 
-- Callsign: large, bright white
-- Aircraft type: from bundled CSV lookup by ICAO24
-- Vertical rate badge: climbing (green) / descending (red) / level (gray)
-- Altitude: in feet, amber color
-- Speed: in knots
-- Seconds since last seen
+## Navigation
 
-### Right Zone — Compass Rose
-
-- Fixed ring with N/S/E/W labels
-- Blue needle rotates smoothly to true heading
-- Red "N" label
-- Degree readout below center
-- Needle animates between headings on flight change
-
-### Top Bar
-
-- Location label: "Arvada CO"
-- Live green dot (pulses when data is fresh)
-- Clock
-
-### Bottom Bar
-
-- Aircraft count
-- Pager dots (one per tracked flight)
-- Countdown timer to next flight card
-
-### Cycling
-
-- One flight card at a time
-- Cycles every 10 seconds
-
-## Critical Display Rules
-
-- Text must be very bright — white or near-white for primary text
-- No dark gray text — must be readable from across a room
-- Font sizes large — this is a physical wall display
-- No route data — OpenSky does not provide origin/destination
-
-## File Structure
-
-```
-~/flightboard/
-  CLAUDE.md
-  .env                  # CLIENT_ID, CLIENT_SECRET
-  package.json
-  server.js             # Express backend, OpenSky polling, API endpoints
-  public/
-    index.html          # Single-page frontend
-    style.css
-    app.js              # Frontend logic, cycling, compass animation
-  data/
-    aircraftDatabase.csv
-    icao-iata-map.json  # ICAO callsign prefix -> IATA airline code
-```
+Bottom-left Home button (`⌂`, `id="kiosk-home"`) → `http://localhost:3000/` (newsboard). Kiosk Home cycle: newsboard → weatherboard → flightboard → newsboard.
 
 ## Commands
 
 ```bash
-npm install             # Install dependencies
-npm start               # Start server (node server.js)
-sudo systemctl start flightboard   # Start via systemd
-sudo systemctl status flightboard  # Check status
+npm install
+npm start                                   # node server.js (needs .env with PORT)
+systemctl --user restart flightboard.service   # on ASUS after a push
+journalctl --user -u flightboard.service -f    # tail logs on ASUS
 ```
