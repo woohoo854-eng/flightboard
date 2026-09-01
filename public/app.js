@@ -6,6 +6,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const ACCENT_AMBER   = '#ffb347';
   const ACCENT_CYAN    = '#5fd3e0';
   const TEXT_DIM       = '#555962';
+  // Radar sits on a lit dome now; its text needs more than the flat-black dims.
+  const RADAR_RING_TEXT  = 'rgba(150, 200, 216, 0.55)';
+  const RADAR_LABEL_TEXT = 'rgba(172, 214, 228, 0.78)';
   const TEXT_SECONDARY = '#8a8f98';
 
   // ── DOM refs: top bar ──────────────────────────────────────────────────────
@@ -112,7 +115,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ── Radar: sweep animation state ───────────────────────────────────────────
   let sweepAngle     = 0;
+  let prevSweepAngle = 0;
   const SWEEP_PERIOD = 6000; // ms for full 360°
+  const SWEEP_STEPS  = 26;   // wedges making up the phosphor tail
+  const SWEEP_TRAIL_RAD = 72 * Math.PI / 180;
+
+  // Map<icao24, timestamp> — when the beam last crossed each contact. Drives
+  // the ping ring and the icon's glow decay.
+  const pingMap      = new Map();
+  const PING_MS      = 1100;
+
+  // Compass bearing of a contact as drawn on the radar, in the same space as
+  // sweepAngle (0 = north, increasing clockwise).
+  function screenBearing(pos, cx, cy) {
+    return (Math.atan2(pos.x - cx, cy - pos.y) * 180 / Math.PI + 360) % 360;
+  }
+
+  // Did the beam sweep past `deg` between the previous frame and this one?
+  function sweptPast(deg, from, to) {
+    if (from <= to) return deg > from && deg <= to;
+    return deg > from || deg <= to;   // wrapped through 360
+  }
 
   // ── Compass: helpers + init ────────────────────────────────────────────────
   function headingToCardinal(deg) {
@@ -212,6 +235,45 @@ document.addEventListener('DOMContentLoaded', () => {
   updateClock();
   setInterval(updateClock, 1000);
 
+  // ── Numeric roll ───────────────────────────────────────────────────────────
+  // Readings ease to their new value and flash briefly, so the board reacts to
+  // a change instead of silently swapping digits.
+  const ROLL_MS   = 650;
+  const rollState = new WeakMap();
+
+  function rollTo(el, value, format) {
+    const st = rollState.get(el);
+    if (st && st.frame) cancelAnimationFrame(st.frame);
+
+    if (typeof value !== 'number' || !isFinite(value)) {
+      rollState.set(el, { value: null, frame: null });
+      el.innerHTML = format(null);
+      return;
+    }
+
+    const from = st && typeof st.value === 'number' ? st.value : value;
+    if (from === value) {
+      rollState.set(el, { value, frame: null });
+      el.innerHTML = format(value);
+      return;
+    }
+
+    el.classList.remove('value-changed');
+    void el.offsetWidth;          // restart the flash
+    el.classList.add('value-changed');
+
+    const t0 = performance.now();
+    const step = now => {
+      const t = Math.min(1, (now - t0) / ROLL_MS);
+      const e = 1 - Math.pow(1 - t, 3);   // easeOutCubic
+      el.innerHTML = format(t < 1 ? from + (value - from) * e : value);
+      rollState.set(el, { value, frame: t < 1 ? requestAnimationFrame(step) : null });
+    };
+    rollState.set(el, { value, frame: requestAnimationFrame(step) });
+  }
+
+  const commas = n => new Intl.NumberFormat('en-US').format(Math.round(n));
+
   // ── Featured panel ─────────────────────────────────────────────────────────
   let currentAircraft      = null;
   let currentLogoIcao      = null;
@@ -265,17 +327,14 @@ document.addEventListener('DOMContentLoaded', () => {
     featRoute.textContent    = '—';
 
     // ALT with vertical rate indicator
-    const altText = ac.altitude != null
-      ? new Intl.NumberFormat('en-US').format(Math.round(ac.altitude))
-      : '—';
     const vr = ac.verticalRate;
     let vrHtml = '';
     if (vr != null && vr > 100)       vrHtml = '<span class="vrate-ind vrate-up">▲</span>';
     else if (vr != null && vr < -100) vrHtml = '<span class="vrate-ind vrate-down">▼</span>';
-    featAlt.innerHTML = vrHtml + altText;
+    rollTo(featAlt, ac.altitude, v => vrHtml + (v == null ? '—' : commas(v)));
 
-    featSpd.textContent  = ac.velocity   != null ? String(ac.velocity)       : '—';
-    featDist.textContent = ac.distanceMi != null ? ac.distanceMi.toFixed(1)  : '—';
+    rollTo(featSpd,  ac.velocity,   v => v == null ? '—' : String(Math.round(v)));
+    rollTo(featDist, ac.distanceMi, v => v == null ? '—' : v.toFixed(1));
 
     if (ac.manufacturer && ac.model) {
       const combined = (ac.manufacturer + ' ' + ac.model).replace(/\s+/g, ' ').trim();
@@ -390,9 +449,17 @@ document.addEventListener('DOMContentLoaded', () => {
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, s, s);
 
-    // 1. Backdrop
-    ctx.fillStyle = BG_PANEL_ALT;
-    ctx.fillRect(0, 0, s, s);
+    // 1. Backdrop — a lit dome. Transparent at the corners so the panel's own
+    //    gradient shows through instead of a flat rectangle of one colour.
+    {
+      const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, outerR * 1.05);
+      bg.addColorStop(0.00, 'rgba(30, 74, 96, 0.55)');
+      bg.addColorStop(0.45, 'rgba(21, 47, 68, 0.42)');
+      bg.addColorStop(0.80, 'rgba(15, 28, 45, 0.30)');
+      bg.addColorStop(1.00, 'rgba(11, 18, 32, 0.10)');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, s, s);
+    }
 
     // 2. Range rings — 2.5 / 5 / 10 mi, dashed
     const rings = [
@@ -414,7 +481,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Their boxes seed the aircraft-label pass so callsigns don't land on them.
     const reservedBoxes = [];
     ctx.font         = '11px "JetBrains Mono", monospace';
-    ctx.fillStyle    = TEXT_DIM;
+    ctx.fillStyle    = RADAR_RING_TEXT;
     ctx.textAlign    = 'center';
     ctx.textBaseline = 'bottom';
     for (const ring of rings) {
@@ -441,17 +508,32 @@ document.addEventListener('DOMContentLoaded', () => {
     ctx.fillText('E', cx + lR, cy     );
     ctx.fillText('W', cx - lR, cy     );
 
-    // 4.5. Sweep wedge — 12° conic, rgba(95,211,224,0.04), rotates 360° per SWEEP_PERIOD
+    // 4.5. Sweep — a PPI beam: bright leading edge with a phosphor tail that
+    //      decays behind it, built from thin wedges so it works everywhere.
     {
-      const sweepEndRad   = (sweepAngle - 90) * Math.PI / 180;
-      const sweepStartRad = sweepEndRad - 12 * Math.PI / 180;
+      const lead = (sweepAngle - 90) * Math.PI / 180;
       ctx.save();
+      for (let i = 0; i < SWEEP_STEPS; i++) {
+        const t0 = i / SWEEP_STEPS;
+        const t1 = (i + 1) / SWEEP_STEPS;
+        const a1 = lead - t0 * SWEEP_TRAIL_RAD;
+        const a0 = lead - t1 * SWEEP_TRAIL_RAD;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, outerR, a0, a1, false);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(104, 222, 232, ${0.20 * Math.pow(1 - t0, 2.4)})`;
+        ctx.fill();
+      }
+      // Leading edge, glowing
+      ctx.strokeStyle = 'rgba(150, 240, 248, 0.55)';
+      ctx.lineWidth   = 1.5;
+      ctx.shadowColor = 'rgba(104, 222, 232, 0.9)';
+      ctx.shadowBlur  = 12;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, outerR, sweepStartRad, sweepEndRad, false);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(95,211,224,0.04)';
-      ctx.fill();
+      ctx.lineTo(cx + Math.cos(lead) * outerR, cy + Math.sin(lead) * outerR);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -528,13 +610,40 @@ document.addEventListener('DOMContentLoaded', () => {
     if (ac.lat == null || ac.lon == null) return;
 
     const pos     = project(ac.lat, ac.lon, s);
+    const cx      = s / 2;
+    const cy      = s / 2;
     const scale   = isFeatured ? 1.4 : 1.0;
     const icon    = isFeatured ? iconAmber : iconCyan;
     const heading = ac.heading != null ? ac.heading : 0;
     const headRad = heading * Math.PI / 180;
+    const rgb     = isFeatured ? '255,179,71' : '104,222,232';
 
-    // Draw rotated icon
+    // The beam crossing a contact lights it up; the ping then decays.
+    if (sweptPast(screenBearing(pos, cx, cy), prevSweepAngle, sweepAngle)) {
+      pingMap.set(ac.icao24, performance.now());
+    }
+    const since = performance.now() - (pingMap.get(ac.icao24) ?? -Infinity);
+    const ping  = since >= 0 && since < PING_MS ? 1 - since / PING_MS : 0;
+
+    // Expanding ring, brightest at the moment of contact
+    if (ping > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 9 + (1 - ping) * 26, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${rgb},${0.5 * ping})`;
+      ctx.lineWidth   = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw rotated icon, still glowing while the ping fades. The featured
+    // contact keeps a low baseline glow so it reads as the subject.
     ctx.save();
+    const glow = Math.max(isFeatured ? 9 : 0, 20 * ping);
+    if (glow > 0) {
+      ctx.shadowColor = `rgba(${rgb},0.95)`;
+      ctx.shadowBlur  = glow;
+    }
     ctx.translate(pos.x, pos.y);
     ctx.rotate(headRad);
     ctx.scale(scale, scale);
@@ -580,7 +689,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!box) continue;
 
       placed.push(box);
-      ctx.fillStyle = l.isFeatured ? ACCENT_AMBER : TEXT_DIM;
+      ctx.fillStyle = l.isFeatured ? ACCENT_AMBER : RADAR_LABEL_TEXT;
       ctx.fillText(l.text, l.x, box.t);
     }
   }
@@ -691,15 +800,18 @@ document.addEventListener('DOMContentLoaded', () => {
     fetch('api/stats')
       .then(res => res.json())
       .then(d => {
-        statCount.textContent      = d.uniqueAircraftCount > 0 ? d.uniqueAircraftCount : '—';
+        rollTo(statCount, d.uniqueAircraftCount > 0 ? d.uniqueAircraftCount : null,
+               v => v == null ? '—' : commas(v));
 
-        statHighest.textContent    = d.highestAltitude.feet !== '—'
-          ? `${d.highestAltitude.feet} ft` : '—';
+        const highestFt = parseFloat(String(d.highestAltitude.feet).replace(/,/g, ''));
+        rollTo(statHighest, isFinite(highestFt) ? highestFt : null,
+               v => v == null ? '—' : `${commas(v)} ft`);
         statHighestSub.textContent = d.highestAltitude.callsign !== '—'
           ? d.highestAltitude.callsign : '';
 
-        statClosest.textContent    = d.closestApproach.miles !== '—'
-          ? `${d.closestApproach.miles} mi` : '—';
+        const closestMi = parseFloat(d.closestApproach.miles);
+        rollTo(statClosest, isFinite(closestMi) ? closestMi : null,
+               v => v == null ? '—' : `${v.toFixed(1)} mi`);
         statClosestSub.textContent = d.closestApproach.callsign !== '—'
           ? d.closestApproach.callsign : '';
 
@@ -717,6 +829,7 @@ document.addEventListener('DOMContentLoaded', () => {
   (function radarLoop(timestamp) {
     if (lastFrameTime !== null) {
       const dt = timestamp - lastFrameTime;
+      prevSweepAngle = sweepAngle;
       sweepAngle = (sweepAngle + 360 * dt / SWEEP_PERIOD) % 360;
     }
     lastFrameTime = timestamp;
@@ -753,6 +866,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Evict aircraft that left range
         for (const id of trailMap.keys()) {
           if (!seen.has(id)) trailMap.delete(id);
+        }
+        for (const id of [...pingMap.keys()]) {
+          if (!seen.has(id)) pingMap.delete(id);
         }
 
         const featuredAc = data.featured
