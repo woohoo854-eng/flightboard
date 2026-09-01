@@ -34,6 +34,13 @@ OPENSKY_CLIENT_SECRET=...
 - `data/aircraftDatabase.csv` — OpenSky ICAO24 metadata, **trimmed** to the 5 columns the server uses: `icao24, registration, manufacturername, model, typecode` (~25 MB, ~517k rows). `data/` is gitignored and excluded from the tar push; ship it separately via `scp`.
 - Loaded into an in-memory Map at boot. `loadAircraftDb()` column indices match the trimmed layout (0–4).
 
+## Flight routes
+
+- `routes.js` — origin/destination via **adsbdb** (`api.adsbdb.com/v0/callsign/{callsign}`), free, no key. Returns IATA codes plus city names.
+- **Airline callsigns only.** GA tail numbers (N1464C) 404 — `prime()` skips anything without an `airlineIcao` rather than burning a request every poll.
+- In-memory cache, hits and misses both (24 h / 6 h TTL), max 3 lookups in flight, fire-and-forget so `/api/aircraft` never blocks. A route therefore appears one poll after an aircraft does. Cache is lost on restart.
+- hexdb.io was evaluated and rejected: its data is stale (2018) and it misses common regional callsigns.
+
 ## Airline logos
 
 - ICAO-operator-keyed. Frontend requests `api/logo/{airlineIcao}`; server fetches `raw.githubusercontent.com/sexym0nk3y/airline-logos/main/logos/{ICAO}.png` **once**, caches to `public/assets/logos/` (gitignored), and writes a zero-byte `{ICAO}.missing` sentinel on 404 to avoid repeat lookups.
@@ -41,7 +48,7 @@ OPENSKY_CLIENT_SECRET=...
 
 ## Endpoints
 
-- `/api/aircraft` — closest N aircraft within 10 mi (primary UI feed).
+- `/api/aircraft` — closest N aircraft within 10 mi (primary UI feed); each entry carries `route` when known.
 - `/api/stats` — daily stats (in-memory; not persisted across restart — parked).
 - `/api/state` — health/uptime + tracked count + db size (deploy checks).
 - `/api/logo/:icao` — cached airline logo (see above).
