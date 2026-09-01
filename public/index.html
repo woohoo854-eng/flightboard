@@ -20,15 +20,19 @@
       </span>
       <span class="topbar-right"><span id="clock"></span> MDT</span>
     </div>
-    <div id="featured-panel" aria-label="Featured flight">
+    <div id="featured-panel" aria-label="Featured flight and traffic">
       <div id="feat-flight">
-        <div class="feat-logo-wrap">
-          <img id="feat-logo" class="feat-logo hidden" alt="Airline logo">
-          <span id="feat-logo-fallback" class="feat-logo-fallback hidden"></span>
+        <div class="feat-head">
+          <div class="feat-logo-wrap">
+            <img id="feat-logo" class="feat-logo hidden" alt="Airline logo">
+            <span id="feat-logo-fallback" class="feat-logo-fallback hidden"></span>
+          </div>
+          <div class="feat-head-text">
+            <div id="feat-callsign" class="feat-callsign"></div>
+            <div id="feat-model" class="feat-model"></div>
+            <div id="feat-route" class="feat-route"></div>
+          </div>
         </div>
-        <div id="feat-callsign" class="feat-callsign"></div>
-        <div id="feat-route" class="feat-route"></div>
-        <div class="feat-divider"></div>
         <div class="feat-stats">
           <div class="stat-cell">
             <div class="stat-label">ALT</div>
@@ -42,16 +46,19 @@
             <div class="stat-label">DIST</div>
             <div id="feat-dist" class="stat-value"></div>
           </div>
-          <div class="stat-cell">
-            <div class="stat-label">TYPE</div>
-            <div id="feat-type" class="stat-value stat-type"></div>
-          </div>
         </div>
         <div id="feat-caption" class="feat-caption"></div>
       </div>
       <div id="feat-empty" class="feat-empty hidden">
         <div class="feat-empty-title">ARVADA, CO</div>
         <div class="feat-empty-coords">39.80°N 105.09°W · Elev 5,351 ft</div>
+      </div>
+      <div id="traffic" aria-label="Traffic in range">
+        <div id="traffic-head">
+          <span>IN RANGE</span>
+          <span id="traffic-count"></span>
+        </div>
+        <div id="traffic-list"></div>
       </div>
     </div>
     <div id="radar-panel" aria-label="Radar display">

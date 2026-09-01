@@ -3,6 +3,7 @@ process.loadEnvFile(path.join(__dirname, '.env'));
 
 const express = require('express');
 const fs = require('fs');
+const flightRoutes = require('./routes.js');
 
 const app = express();
 const PORT = Number(process.env.PORT);
@@ -506,6 +507,7 @@ app.get('/api/aircraft', (req, res) => {
         airlineIcao: s.airlineIcao || null,
         airlineIata: s.airlineIata || null,
         airlineName: s.airlineName || null,
+        route: s.airlineIcao ? flightRoutes.get(s.callsign) : null,
         notable: notableInfo.notable,
         notableReason: notableInfo.notableReason,
         lastSeen: s.lastSeen || null
@@ -514,6 +516,10 @@ app.get('/api/aircraft', (req, res) => {
     .filter(Boolean)
     .sort((a, b) => a.distanceMi - b.distanceMi)
     .slice(0, MAX_FLIGHTS);
+
+  // Warm the cache for anything we're now showing. Only airline callsigns have
+  // routes, so GA tail numbers are skipped rather than 404'd every 30 seconds.
+  flightRoutes.prime(aircraft.filter(a => a.airlineIcao && !a.route).map(a => a.callsign));
 
   res.json({
     location: { lat: HOME_LAT, lon: HOME_LON, name: 'Arvada CO' },

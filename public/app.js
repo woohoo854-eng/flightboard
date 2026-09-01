@@ -26,7 +26,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const featAlt      = document.getElementById('feat-alt');
   const featSpd      = document.getElementById('feat-spd');
   const featDist     = document.getElementById('feat-dist');
-  const featType     = document.getElementById('feat-type');
+  const featModel    = document.getElementById('feat-model');
+  const trafficList  = document.getElementById('traffic-list');
+  const trafficCount = document.getElementById('traffic-count');
   const featCaption  = document.getElementById('feat-caption');
 
   // ── DOM refs: ticker + dashboard ──────────────────────────────────────────
@@ -274,6 +276,86 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const commas = n => new Intl.NumberFormat('en-US').format(Math.round(n));
 
+  // ── Aircraft description helpers ───────────────────────────────────────────
+  function aircraftType(ac) {
+    if (ac.manufacturer && ac.model) {
+      const combined = `${ac.manufacturer} ${ac.model}`.replace(/\s+/g, ' ').trim();
+      if (combined.length <= 28) return combined;
+    }
+    return ac.model || ac.typecode || null;
+  }
+
+  // ── Traffic list ───────────────────────────────────────────────────────────
+  // Everything currently on the radar, closest first, mirroring the scope.
+  function trafficRow(ac, isFeatured) {
+    const row = document.createElement('div');
+    row.className = 'traffic-row'
+      + (isFeatured ? ' is-featured' : '')
+      + (ac.notable ? ' is-notable' : '');
+
+    const top  = document.createElement('div');
+    top.className = 'traffic-top';
+
+    const name = document.createElement('span');
+    name.className = 'traffic-callsign';
+    name.textContent = ac.callsign || ac.icao24.toUpperCase();
+
+    const alt = document.createElement('span');
+    alt.className = 'traffic-alt';
+    alt.textContent = ac.altitude != null ? `${commas(ac.altitude)} ft` : '—';
+    if (ac.verticalRate != null && Math.abs(ac.verticalRate) > 100) {
+      const up    = ac.verticalRate > 0;
+      const arrow = document.createElement('span');
+      arrow.className   = `vrate-ind ${up ? 'vrate-up' : 'vrate-down'}`;
+      arrow.textContent = up ? '▲' : '▼';
+      alt.appendChild(arrow);
+    }
+    top.append(name, alt);
+
+    const meta = document.createElement('div');
+    meta.className = 'traffic-meta';
+    const bits = [];
+    const type = aircraftType(ac);
+    if (type)                  bits.push(type);
+    if (ac.velocity   != null) bits.push(`${Math.round(ac.velocity)} kt`);
+    if (ac.distanceMi != null) {
+      bits.push(`${ac.distanceMi.toFixed(1)} mi ${headingToCardinal(ac.bearing ?? 0)}`);
+    }
+    meta.textContent = bits.join(' · ');
+
+    row.append(top, meta);
+
+    // Third line: the route where we have one, otherwise the operator, so the
+    // row still says something about who is flying.
+    const tail = ac.route
+      ? { cls: 'traffic-route',    text: `${ac.route.from} → ${ac.route.to}` }
+      : ac.airlineName
+        ? { cls: 'traffic-operator', text: ac.airlineName }
+        : null;
+    if (tail) {
+      const el = document.createElement('div');
+      el.className   = tail.cls;
+      el.textContent = tail.text;
+      row.appendChild(el);
+    }
+
+    return row;
+  }
+
+  function renderTraffic(aircraft, featuredId) {
+    trafficCount.textContent = aircraft.length ? String(aircraft.length) : '';
+    if (!aircraft.length) {
+      const empty = document.createElement('div');
+      empty.className   = 'traffic-empty';
+      empty.textContent = 'No contacts within 10 mi';
+      trafficList.replaceChildren(empty);
+      return;
+    }
+    trafficList.replaceChildren(
+      ...aircraft.map(ac => trafficRow(ac, ac.icao24 === featuredId))
+    );
+  }
+
   // ── Featured panel ─────────────────────────────────────────────────────────
   let currentAircraft      = null;
   let currentLogoIcao      = null;
@@ -324,7 +406,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     featCallsign.textContent = ac.callsign || ac.icao24.toUpperCase();
-    featRoute.textContent    = '—';
+    // Route: airline callsigns only — GA tail numbers have no filed route.
+    featRoute.replaceChildren();
+    if (ac.route) {
+      const codes = document.createElement('span');
+      codes.className = 'route-codes';
+      codes.textContent = `${ac.route.from} → ${ac.route.to}`;
+      featRoute.appendChild(codes);
+      if (ac.route.fromCity && ac.route.toCity) {
+        const cities = document.createElement('span');
+        cities.className = 'route-cities';
+        cities.textContent = `${ac.route.fromCity} – ${ac.route.toCity}`;
+        featRoute.appendChild(cities);
+      }
+    } else if (ac.airlineName) {
+      const operator = document.createElement('span');
+      operator.className = 'route-codes route-unknown';
+      operator.textContent = ac.airlineName;
+      featRoute.appendChild(operator);
+    }
+    featRoute.classList.toggle('hidden', !featRoute.childElementCount);
+
 
     // ALT with vertical rate indicator
     const vr = ac.verticalRate;
@@ -336,14 +438,11 @@ document.addEventListener('DOMContentLoaded', () => {
     rollTo(featSpd,  ac.velocity,   v => v == null ? '—' : String(Math.round(v)));
     rollTo(featDist, ac.distanceMi, v => v == null ? '—' : v.toFixed(1));
 
-    if (ac.manufacturer && ac.model) {
-      const combined = (ac.manufacturer + ' ' + ac.model).replace(/\s+/g, ' ').trim();
-      featType.textContent = combined.length <= 24 ? combined : (ac.typecode || combined);
-    } else if (ac.typecode) {
-      featType.textContent = ac.typecode;
-    } else {
-      featType.textContent = '—';
-    }
+    const type = aircraftType(ac);
+    featModel.textContent = type
+      ? (ac.typecode && type !== ac.typecode ? `${type} · ${ac.typecode}` : type)
+      : '';
+    featModel.classList.toggle('hidden', !type);
 
     updateCaption();
   }
@@ -572,7 +671,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const l = drawAircraftIcon(ctx, featured, true, s);
       if (l) labels.push(l);
     }
-    drawAircraftLabels(ctx, labels, reservedBoxes);
+    drawAircraftLabels(ctx, labels, reservedBoxes.concat(labels.map(l => l.iconBox)));
 
     // 7. Arvada marker — drawn last, always on top
     const triSide = 14;
@@ -652,11 +751,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Hand the callsign label back for the de-conflicting pass; painting it here
     // meant clustered aircraft stamped their labels on top of each other.
+    const half = 15 * scale;
     return {
       x: pos.x,
       y: pos.y + ICON_TAIL_OFFSET * scale + 8,
       text: ac.callsign || ac.icao24.toUpperCase(),
-      isFeatured
+      isFeatured,
+      iconBox: { l: pos.x - half, r: pos.x + half, t: pos.y - half, b: pos.y + half * 0.85 }
     };
   }
 
@@ -707,14 +808,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function formatTickerContent(ac) {
-    const id     = ac.registration || ac.callsign || ac.icao24.toUpperCase();
-    const type   = ac.model || ac.typecode || '—';
-    const reason = ac.notableReason || '—';
-    const alt    = ac.altitude != null
-      ? new Intl.NumberFormat('en-US').format(Math.round(ac.altitude)) + ' ft' : '—';
-    const dist   = ac.distanceMi != null ? ac.distanceMi.toFixed(1) + ' mi' : '—';
-    const dir    = ac.bearing   != null ? headingToCardinal(ac.bearing) : '';
-    return `<span class="ticker-flag">⚑</span>${id} · ${type} · ${reason} · ${alt} · ${dist} ${dir}`.trimEnd();
+    const parts = [ac.registration || ac.callsign || ac.icao24.toUpperCase()];
+    if (ac.model || ac.typecode) parts.push(ac.model || ac.typecode);
+    if (ac.notableReason)        parts.push(ac.notableReason);
+    if (ac.route)                parts.push(`${ac.route.from} → ${ac.route.to}`);
+    if (ac.altitude   != null)   parts.push(`${commas(ac.altitude)} ft`);
+    if (ac.distanceMi != null) {
+      const dir = ac.bearing != null ? ` ${headingToCardinal(ac.bearing)}` : '';
+      parts.push(`${ac.distanceMi.toFixed(1)} mi${dir}`);
+    }
+    return `<span class="ticker-flag">⚑</span>${parts.join(' · ')}`;
   }
 
   function setTickerContent(ac) {
@@ -852,6 +955,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         radarAircraft   = data.aircraft || [];
         radarFeaturedId = data.featured || null;
+        renderTraffic(radarAircraft, radarFeaturedId);
 
         // Update trail history
         const seen = new Set();
