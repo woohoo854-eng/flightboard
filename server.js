@@ -111,6 +111,19 @@ function bearingFromHome(lat, lon) {
   return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
 }
 
+// Airline flight callsigns are three letters followed by a flight number
+// (UAL1234, SWA55, EJA700). Anything else that reaches us in the callsign slot
+// is a tail number -- N765SA, GABCD, DEABC -- and has no operator behind it.
+// Stripping digits and taking the first three letters (the old approach) turned
+// N765SA into "NSA" and happily looked it up as Nile Safaris Aviation.
+const AIRLINE_CALLSIGN_RE = /^([A-Z]{3})[0-9][A-Z0-9]*$/;
+
+function parseCallsign(raw) {
+  const callsign = String(raw || '').trim().toUpperCase();
+  const m = AIRLINE_CALLSIGN_RE.exec(callsign);
+  return { callsign, airlineIcao: m ? m[1] : null };
+}
+
 async function loadAirlineMap() {
   const OPENFLIGHTS_URL = 'https://raw.githubusercontent.com/jpatokal/openflights/master/data/airlines.dat';
   try {
@@ -261,10 +274,11 @@ async function pollOpenSky() {
     if (data && data.states) {
       const states = data.states.map(s => {
         const icao24 = (s[0] || '').toLowerCase();
-        const callsign = (s[1] || '').trim();
-        const icaoPrefix = callsign.replace(/[0-9]/g, '').substring(0, 3);
-        const airline = airlineMap[icaoPrefix];
-        const iataCode = ICAO_IATA_OVERRIDES[icaoPrefix] || airline?.iata || null;
+        const { callsign, airlineIcao: icaoPrefix } = parseCallsign(s[1]);
+        const airline = icaoPrefix ? airlineMap[icaoPrefix] : null;
+        const iataCode = icaoPrefix
+          ? (ICAO_IATA_OVERRIDES[icaoPrefix] || airline?.iata || null)
+          : null;
         const aircraft = aircraftDb.get(icao24);
 
         return {

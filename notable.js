@@ -22,20 +22,24 @@ function getNotableFlightInfo({ typecode, registration, altitude, verticalRate }
   const regUpper = String(registration || '').toUpperCase();
 
   const prefixes = notableRules.typeCodePrefixes || {};
+  const exact    = notableRules.exactTypeCodes || {};
+  const CATEGORIES = [
+    ['cargo',      'Cargo / special'],
+    ['widebody',   'Wide-body long-haul'],
+    ['privateJet', 'Private jet']
+  ];
+
   if (typeCodeUpper) {
-    for (const prefix of prefixes.cargo || []) {
-      if (typeCodeUpper.startsWith(prefix)) {
-        return { notable: true, notableReason: 'Cargo / special' };
+    for (const [category, reason] of CATEGORIES) {
+      // Short designators (C5, C17) are matched whole: as prefixes they would
+      // swallow C172, C525 and friends.
+      if ((exact[category] || []).includes(typeCodeUpper)) {
+        return { notable: true, notableReason: reason };
       }
-    }
-    for (const prefix of prefixes.widebody || []) {
-      if (typeCodeUpper.startsWith(prefix)) {
-        return { notable: true, notableReason: 'Wide-body long-haul' };
-      }
-    }
-    for (const prefix of prefixes.privateJet || []) {
-      if (typeCodeUpper.startsWith(prefix)) {
-        return { notable: true, notableReason: 'Private jet' };
+      for (const prefix of prefixes[category] || []) {
+        if (typeCodeUpper.startsWith(prefix)) {
+          return { notable: true, notableReason: reason };
+        }
       }
     }
   }

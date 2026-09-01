@@ -17,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const featEmpty    = document.getElementById('feat-empty');
   const featLogo     = document.getElementById('feat-logo');
   const featLogoFb   = document.getElementById('feat-logo-fallback');
+  const featLogoWrap = document.querySelector('.feat-logo-wrap');
   const featCallsign = document.getElementById('feat-callsign');
   const featRoute    = document.getElementById('feat-route');
   const featAlt      = document.getElementById('feat-alt');
@@ -217,30 +218,47 @@ document.addEventListener('DOMContentLoaded', () => {
   let displayedFeaturedIcao = null;
   let crossfadeVersion      = 0;
 
+  // "Raytheon Aircraft Company" -> "RAYTHEON"; blank when the airframe is unknown.
+  function makerBadge(manufacturer) {
+    const first = String(manufacturer || '').trim().split(/[\s,]+/)[0] || '';
+    return first.length > 1 ? first.toUpperCase() : '';
+  }
+
   function updateFeaturedContent(ac) {
     currentAircraft = ac;
     updateCompass(ac.heading ?? null);
 
-    // Logo
-    if (ac.airlineIcao && ac.airlineIcao !== currentLogoIcao) {
-      currentLogoIcao = ac.airlineIcao;
-      featLogo.classList.add('hidden');
-      featLogoFb.classList.add('hidden');
-      featLogo.onload = () => {
-        featLogo.classList.remove('hidden');
-        featLogoFb.classList.add('hidden');
-      };
-      featLogo.onerror = () => {
+    // Logo / badge. Airline flights get the operator logo. A tail number has no
+    // operator, so show who built the airframe instead — never a three-letter
+    // code carved out of the registration.
+    if (ac.airlineIcao) {
+      if (ac.airlineIcao !== currentLogoIcao) {
+        currentLogoIcao = ac.airlineIcao;
+        featLogoWrap.classList.remove('empty');
         featLogo.classList.add('hidden');
-        featLogoFb.textContent = ac.airlineIcao;
-        featLogoFb.classList.remove('hidden');
-      };
-      featLogo.src = `api/logo/${ac.airlineIcao}`;
-    } else if (!ac.airlineIcao && currentLogoIcao !== null) {
-      currentLogoIcao = null;
+        featLogoFb.classList.add('hidden');
+        featLogo.onload = () => {
+          featLogo.classList.remove('hidden');
+          featLogoFb.classList.add('hidden');
+        };
+        featLogo.onerror = () => {
+          featLogo.classList.add('hidden');
+          featLogoFb.textContent = ac.airlineIcao;
+          featLogoFb.classList.remove('hidden');
+        };
+        featLogo.src = `api/logo/${ac.airlineIcao}`;
+      }
+    } else {
+      currentLogoIcao  = null;
+      featLogo.onload  = null;
+      featLogo.onerror = null;
       featLogo.classList.add('hidden');
-      featLogoFb.textContent = ac.callsign ? ac.callsign.slice(0, 3) : '—';
-      featLogoFb.classList.remove('hidden');
+      featLogo.removeAttribute('src');
+      const maker = makerBadge(ac.manufacturer);
+      featLogoFb.textContent = maker;
+      featLogoFb.classList.toggle('hidden', !maker);
+      // Collapse the badge slot when we know nothing, so the callsign centres.
+      featLogoWrap.classList.toggle('empty', !maker);
     }
 
     featCallsign.textContent = ac.callsign || ac.icao24.toUpperCase();
@@ -392,13 +410,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     ctx.setLineDash([]);
 
-    // Ring distance labels — 11px mono, just above each ring at 12 o'clock
+    // Ring distance labels — 11px mono, just above each ring at 12 o'clock.
+    // Their boxes seed the aircraft-label pass so callsigns don't land on them.
+    const reservedBoxes = [];
     ctx.font         = '11px "JetBrains Mono", monospace';
     ctx.fillStyle    = TEXT_DIM;
     ctx.textAlign    = 'center';
     ctx.textBaseline = 'bottom';
     for (const ring of rings) {
-      ctx.fillText(ring.label, cx, cy - ring.r - 3);
+      const ly = cy - ring.r - 3;
+      const hw = ctx.measureText(ring.label).width / 2;
+      reservedBoxes.push({ l: cx - hw, r: cx + hw, t: ly - 11, b: ly });
+      ctx.fillText(ring.label, cx, ly);
     }
 
     // 3. Cardinal grid lines — N-S and E-W through center
@@ -458,8 +481,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const others   = radarAircraft.filter(a => a.icao24 !== radarFeaturedId);
     const featured = radarAircraft.find(a => a.icao24 === radarFeaturedId) || null;
 
-    for (const ac of others)          drawAircraftIcon(ctx, ac, false, s);
-    if (featured)                      drawAircraftIcon(ctx, featured, true, s);
+    const labels = [];
+    for (const ac of others) {
+      const l = drawAircraftIcon(ctx, ac, false, s);
+      if (l) labels.push(l);
+    }
+    if (featured) {
+      const l = drawAircraftIcon(ctx, featured, true, s);
+      if (l) labels.push(l);
+    }
+    drawAircraftLabels(ctx, labels, reservedBoxes);
 
     // 7. Arvada marker — drawn last, always on top
     const triSide = 14;
@@ -510,19 +541,48 @@ document.addEventListener('DOMContentLoaded', () => {
     ctx.drawImage(icon, -ICON_SIZE / 2, -ICON_SIZE / 2);
     ctx.restore();
 
-    // Callsign label: 8px below the tail edge after display scaling
-    const labelY      = pos.y + ICON_TAIL_OFFSET * scale + 8;
-    const label       = ac.callsign || ac.icao24.toUpperCase();
-    ctx.textAlign     = 'center';
-    ctx.textBaseline  = 'top';
-    if (isFeatured) {
-      ctx.font      = '500 14px "JetBrains Mono", monospace';
-      ctx.fillStyle = ACCENT_AMBER;
-    } else {
-      ctx.font      = '10px "JetBrains Mono", monospace';
-      ctx.fillStyle = TEXT_DIM;
+    // Hand the callsign label back for the de-conflicting pass; painting it here
+    // meant clustered aircraft stamped their labels on top of each other.
+    return {
+      x: pos.x,
+      y: pos.y + ICON_TAIL_OFFSET * scale + 8,
+      text: ac.callsign || ac.icao24.toUpperCase(),
+      isFeatured
+    };
+  }
+
+  // Vertical slots tried in order; the first that clears every label already
+  // placed wins. Featured goes first so it always keeps the default slot.
+  const LABEL_SLOTS = [0, -32, 14, -46, 28, -60, 42];
+  const LABEL_PAD   = 2;
+
+  function drawAircraftLabels(ctx, labels, reservedBoxes = []) {
+    const placed = [...reservedBoxes];
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'top';
+
+    for (const l of [...labels].sort((a, b) => (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0))) {
+      const h = l.isFeatured ? 14 : 10;
+      ctx.font = l.isFeatured
+        ? '500 14px "JetBrains Mono", monospace'
+        : '10px "JetBrains Mono", monospace';
+      const halfW = ctx.measureText(l.text).width / 2;
+
+      let box = null;
+      for (const dy of LABEL_SLOTS) {
+        const c = { l: l.x - halfW, r: l.x + halfW, t: l.y + dy, b: l.y + dy + h };
+        const clash = placed.some(p =>
+          c.l < p.r + LABEL_PAD && c.r > p.l - LABEL_PAD &&
+          c.t < p.b + LABEL_PAD && c.b > p.t - LABEL_PAD);
+        if (!clash) { box = c; break; }
+      }
+      // Every slot taken: drop this label rather than render mush.
+      if (!box) continue;
+
+      placed.push(box);
+      ctx.fillStyle = l.isFeatured ? ACCENT_AMBER : TEXT_DIM;
+      ctx.fillText(l.text, l.x, box.t);
     }
-    ctx.fillText(label, pos.x, labelY);
   }
 
   // ── Ticker ────────────────────────────────────────────────────────────────

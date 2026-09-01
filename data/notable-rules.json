@@ -1,13 +1,22 @@
 {
-  "typeCodePrefixes": {
-    "widebody": ["B74", "B77", "B78", "A35", "A38", "A33", "A34"],
-    "privateJet": ["GL", "G5", "G6", "CL", "C68", "C75", "F2T", "F7X", "F8X", "LJ", "E50", "E55"],
-    "cargo": ["B74F", "B74D", "AN12", "AN22", "AN24", "C5", "C17"]
+  "_comment": "Prefixes must be collision-free against ordinary GA typecodes. The old cargo prefix 'C17' matched C172 (Cessna Skyhawk) and 'C5' matched every C5xx Citation, so short military/freighter designators now live in exactTypeCodes and are matched whole.",
+  "exactTypeCodes": {
+    "cargo": ["C5", "C5M", "C17", "C130", "C30J", "C160", "C27J", "K35R", "A400", "MD11", "IL76", "A124", "A225"],
+    "widebody": ["A306", "A30B", "A310"],
+    "privateJet": ["GALX", "ASTR", "G150", "G280", "HDJT", "PC24", "BE40", "PRM1", "C500", "C501", "C510"]
   },
-  "specialRegistrations": {
-    "N747BA": "Boeing Dreamlifter",
-    "N905NA": "NASA Shuttle Carrier",
-    "N911NA": "NASA Shuttle Carrier"
+  "typeCodePrefixes": {
+    "cargo": ["AN12", "AN22", "AN24"],
+    "widebody": ["B74", "B76", "B77", "B78", "A33", "A34", "A35", "A38"],
+    "privateJet": [
+      "GLF", "GL5", "GL6", "GL7", "GLEX",
+      "CL3", "CL6",
+      "C25", "C52", "C55", "C56", "C65", "C68", "C70", "C75",
+      "F2T", "F90", "FA7", "FA8",
+      "LJ",
+      "E50P", "E54", "E55",
+      "H25"
+    ]
   },
   "altitudeThresholdFt": 40000,
   "verticalRateThresholdFpm": 3000
